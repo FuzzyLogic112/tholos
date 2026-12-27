@@ -3,7 +3,7 @@
 {% block content %}
 <div class="page-head"><h1>Activity</h1></div>
 <p class="muted">The latest 200 events, newest first. This page updates live.</p>
-<div class="grid-wrap" hx-ext="sse" sse-connect="/events">
+<div class="grid-wrap" hx-ext="sse" sse-connect="/events?since={{ event_cursor }}">
   <table class="grid">
     <thead>
       <tr><th scope="col">Time</th><th scope="col">Actor</th><th scope="col">Kind</th><th scope="col">Event</th></tr>

@@ -1,3 +1,4 @@
+import asyncio
 import inspect
 import json
 import re
@@ -682,14 +683,16 @@ def test_run_page_live_refresh_only_while_active(client, side):
     agent_id = seed(side)
     run_id = w.queue_run(side, agent_id, "Scheduled: check", "schedule")
 
+    seq = w.add_event(side, "you", "task", "1", "before run page")
     page = client.get(f"/runs/{run_id}").text
-    assert 'sse-connect="/events"' in page
+    assert f'sse-connect="/events?since={seq}"' in page
     assert f'hx-get="/partials/runs/{run_id}"' in page
     assert 'hx-trigger="sse:change throttle:1s"' in page
 
+    next_seq = w.add_event(side, "you", "task", "1", "before refresh")
     partial = client.get(f"/partials/runs/{run_id}")
     assert partial.status_code == 200
-    assert 'sse-connect="/events"' in partial.text
+    assert f'sse-connect="/events?since={next_seq}"' in partial.text
     assert "No steps yet." in partial.text
 
     for status in ("done", "failed", "stopped"):
@@ -914,7 +917,9 @@ def test_table_cell_aria_labels_use_row_index(client, side):
 def test_activity_shows_the_newest_200_events_first(client, side):
     for i in range(250):
         w.add_event(side, "you", "test", str(i), f"event number {i}")
+    seq = w.latest_events(side, 1)[0]["seq"]
     body = client.get("/activity").text
+    assert f'sse-connect="/events?since={seq}"' in body
     assert "event number 249" in body
     assert "event number 50" in body
     assert "event number 49" not in body
@@ -1244,9 +1249,9 @@ def test_concurrent_decide_returns_friendly_partial(client, side, monkeypatch):
     assert not Worker.instances[-1].wakes
 
 
-def read_one_event(url, timeout=5):
+def read_one_event(url, timeout=5, headers=None):
     lines = []
-    with httpx.stream("GET", url, timeout=timeout) as response:
+    with httpx.stream("GET", url, timeout=timeout, headers=headers) as response:
         assert response.status_code == 200
         assert response.headers["content-type"].startswith("text/event-stream")
         for line in response.iter_lines():
@@ -1256,10 +1261,60 @@ def read_one_event(url, timeout=5):
     return lines
 
 
+def test_board_sse_cursor_tracks_latest_event(client, side):
+    assert 'sse-connect="/events?since=0"' in client.get("/").text
+    seq = w.add_event(side, "you", "note", "1", "before board rendered")
+    assert f'sse-connect="/events?since={seq}"' in client.get("/").text
+
+
+def test_board_sse_cursor_precedes_context_reads(client, side, monkeypatch):
+    seq = w.add_event(side, "you", "note", "1", "before board rendered")
+    original = web.board_ctx
+
+    def board_ctx(db):
+        context = original(db)
+        w.add_event(db, "you", "note", "2", "while rendering board")
+        return context
+
+    monkeypatch.setattr(web, "board_ctx", board_ctx)
+    assert f'sse-connect="/events?since={seq}"' in client.get("/").text
+    assert w.latest_events(side, 1)[0]["seq"] > seq
+
+
 def test_sse_replay(live, side):
     w.add_event(side, "you", "note", "1", "note changed")
     lines = read_one_event(live + "/events?since=0")
     assert any("note changed" in line for line in lines)
+
+
+def test_sse_last_event_id_replays_next_event(live, side):
+    w.add_event(side, "you", "note", "1", "already seen")
+    seq = w.latest_events(side, 1)[0]["seq"]
+    w.add_event(side, "you", "task", "2", "missed change")
+    lines = read_one_event(live + "/events?since=0", headers={"Last-Event-ID": str(seq)})
+    assert any("missed change" in line for line in lines)
+    assert not any("already seen" in line for line in lines)
+
+
+def test_sse_fresh_connection_skips_history(side):
+    w.add_event(side, "you", "note", "1", "old change")
+    request = types.SimpleNamespace(
+        headers={}, query_params={}, app=types.SimpleNamespace(
+            state=types.SimpleNamespace(db=side, sse_active=0)
+        )
+    )
+
+    async def read():
+        response = await web.events(request)
+        w.add_event(side, "you", "task", "2", "new change")
+        try:
+            return await asyncio.wait_for(anext(response.body_iterator), timeout=2)
+        finally:
+            await response.body_iterator.aclose()
+
+    event = asyncio.run(read())
+    assert "new change" in event
+    assert "old change" not in event
 
 
 def test_sse_live_event(live, side):

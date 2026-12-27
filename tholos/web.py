@@ -410,8 +410,16 @@ def board_ctx(db) -> dict:
     }
 
 
+def _event_cursor(db) -> int:
+    latest = w.latest_events(db, 1)
+    return latest[0]["seq"] if latest else 0
+
+
 async def board(request: Request) -> Response:
-    return render(request, "board.html", page="board", **board_ctx(db_of(request)))
+    db = db_of(request)
+    # Capture the cursor before reading page data so concurrent changes can be replayed.
+    since = _event_cursor(db)
+    return render(request, "board.html", page="board", event_cursor=since, **board_ctx(db))
 
 
 async def board_lane(request: Request) -> Response:
@@ -742,13 +750,17 @@ def _run_ctx(db, run: dict) -> dict:
 
 
 async def run_page(request: Request) -> Response:
+    db = db_of(request)
+    since = _event_cursor(db)
     run = _run_or_404(request)
-    return render(request, "run.html", page="board", **_run_ctx(db_of(request), run))
+    return render(request, "run.html", page="board", event_cursor=since, **_run_ctx(db, run))
 
 
 async def run_partial(request: Request) -> Response:
+    db = db_of(request)
+    since = _event_cursor(db)
     run = _run_or_404(request)
-    return render(request, "partials/run_content.html", **_run_ctx(db_of(request), run))
+    return render(request, "partials/run_content.html", event_cursor=since, **_run_ctx(db, run))
 
 
 async def run_export(request: Request) -> Response:
@@ -1082,7 +1094,11 @@ def _events(db) -> list[dict]:
 
 
 async def activity(request: Request) -> Response:
-    return render(request, "activity.html", page="activity", events=_events(db_of(request)))
+    rows = _events(db_of(request))
+    return render(
+        request, "activity.html", page="activity", events=rows,
+        event_cursor=rows[0]["seq"] if rows else 0,
+    )
 
 
 async def activity_rows(request: Request) -> Response:
@@ -1359,10 +1375,14 @@ async def login(request: Request) -> Response:
 
 async def events(request: Request) -> Response:
     db = db_of(request)
-    try:
-        since = int(request.headers.get("last-event-id") or request.query_params.get("since") or 0)
-    except ValueError:
-        since = 0
+    cursor = request.headers.get("last-event-id") or request.query_params.get("since")
+    if cursor:
+        try:
+            since = int(cursor)
+        except ValueError:
+            since = 0
+    else:
+        since = _event_cursor(db)
 
     async def stream():
         # The generator is cancelled by StreamingResponse when the client goes away.

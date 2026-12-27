@@ -1,4 +1,4 @@
-<div id="run-content"{% if active %} hx-ext="sse" sse-connect="/events" hx-get="/partials/runs/{{ run.id }}" hx-trigger="sse:change throttle:1s" hx-swap="outerHTML"{% endif %}>
+<div id="run-content"{% if active %} hx-ext="sse" sse-connect="/events?since={{ event_cursor }}" hx-get="/partials/runs/{{ run.id }}" hx-trigger="sse:change throttle:1s" hx-swap="outerHTML"{% endif %}>
   <div id="run-header">
     {% include "partials/run_header.html" %}
   </div>

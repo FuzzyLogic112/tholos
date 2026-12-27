@@ -48,7 +48,7 @@
   </form>
 </div>
 
-<div class="board" hx-ext="sse" sse-connect="/events">
+<div class="board" hx-ext="sse" sse-connect="/events?since={{ event_cursor }}">
   <section class="lane" aria-labelledby="lane-scheduled-h">
     <h2 id="lane-scheduled-h"><svg class="icon" aria-hidden="true"><use href="#i-clock"></use></svg>Scheduled</h2>
     <div id="scheduled-cards" hx-get="/partials/board/scheduled" hx-trigger="sse:change throttle:1s">
