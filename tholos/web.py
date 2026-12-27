@@ -1084,7 +1084,29 @@ async def note_save(request: Request) -> Response:
         ctx = _note_ctx(db, title)
         ctx["note"] = ctx["note"] | {"body": text}
         return render(request, "partials/note_editor.html", error=str(exc), **ctx)
-    return toast(_note_render(request, "partials/note_saved.html", swap_oob=True), "Note saved.")
+    return toast(
+        _note_render(request, "partials/note_saved.html", swap_oob=True, history_oob=True),
+        "Note saved.",
+    )
+
+
+async def note_restore(request: Request) -> Response:
+    db = db_of(request)
+    title = request.path_params["title"]
+    form = await request.form()
+    try:
+        w.restore_note(
+            db, title, _int_or(form, "history_id"), "you", _int_or(form, "expected_version")
+        )
+    except LookupError:
+        raise HTTPException(404) from None
+    except w.Conflict:
+        ctx = _note_ctx(db, title)
+        return render(request, "partials/note_editor.html", conflict=True, **ctx)
+    return toast(
+        _note_render(request, "partials/note_saved.html", swap_oob=True, history_oob=True),
+        "Note restored.",
+    )
 
 
 # Activity
@@ -1472,6 +1494,7 @@ routes = [
     Route("/tables/{name}/rows/{row_id}/delete", table_row_delete, methods=["POST"]),
     Route("/notes", notes),
     Route("/notes", note_create, methods=["POST"]),
+    Route("/notes/{title:path}/restore", note_restore, methods=["POST"]),
     Route("/notes/{title:path}", note_page),
     Route("/notes/{title:path}", note_save, methods=["POST"]),
     Route("/search", search_page),
