@@ -1607,6 +1607,8 @@ def test_waiting_lane_keeps_drafts_during_sse_refresh(live, side):
                 " el.selectionEnd, el.selectionDirection]"
             ) == [True, 3, 7, "backward"]
 
+            # Publish the next independent change after the lane's one-second SSE throttle.
+            page.wait_for_timeout(1100)
             # A question answered from another tab must disappear, not be kept alive.
             side.execute("UPDATE approvals SET status='answered' WHERE id=?", (second,))
             w.add_event(side, "you", "approval", str(second), "answered elsewhere")
